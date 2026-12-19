@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Advisor Appointment Scheduler (sample data)</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f6f4ef;color:#16130e}
+main{max-width:880px;margin:auto;padding:24px}h1{font-size:2rem;margin:.2em 0}
+.card{background:#fff;border:2px solid #16130e;border-radius:14px;padding:18px;margin:16px 0}
+label{display:block;font-weight:600;margin:12px 0 4px}input,select{width:100%;padding:10px;border:1.5px solid #555;border-radius:8px;font-size:1rem}
+.slots{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.slot{padding:10px 14px;border:2px solid #16130e;border-radius:999px;background:#fff;cursor:pointer;font-size:.95rem}
+.slot[aria-pressed="true"]{background:#c8102e;color:#fff}
+.slot:disabled{opacity:.45;cursor:not-allowed;text-decoration:line-through}
+button.primary{background:#c8102e;color:#fff;border:0;padding:12px 20px;border-radius:999px;font-size:1rem;cursor:pointer;margin-top:16px}
+button.small{padding:6px 12px;border-radius:999px;border:1.5px solid #16130e;background:#fff;cursor:pointer;margin-right:6px}
+:focus-visible{outline:3px solid #005fcc;outline-offset:2px}
+.error{background:#fdecec;border:1.5px solid #b00020;border-radius:10px;padding:12px}
+.ok{background:#e9f7ee;border:1.5px solid #1b7a43;border-radius:10px;padding:12px}
+li{margin:10px 0}.badge{font-weight:700}
+</style></head><body><main>
+<h1>Advisor Appointment Scheduler</h1>
+<p>Book a 45-minute meeting with a sample financial advisor. <strong>Fictional sample data only</strong> — no real advisors, clients, or appointments.</p>
+
+<section class="card" aria-labelledby="book-h"><h2 id="book-h">Book an appointment</h2>
+<div id="errors" role="alert"></div>
+<label for="advisor">Advisor</label><select id="advisor"></select>
+<label for="topic">Meeting topic</label><select id="topic"></select>
+<label for="date">Date (weekdays, next 30 days)</label><input id="date" type="date">
+<p id="slot-note" aria-live="polite"></p>
+<div class="slots" id="slots" role="group" aria-label="Available start times"></div>
+<label for="channel">How would you like to meet?</label><select id="channel"></select>
+<label for="reminder">Reminders</label><select id="reminder"></select>
+<label for="name">Your name (sample)</label><input id="name" value="Sample Client" autocomplete="off">
+<button class="primary" id="book">Book appointment</button>
+<div id="result" aria-live="polite" style="margin-top:14px"></div>
+</section>
+
+<section class="card" aria-labelledby="mine-h"><h2 id="mine-h">Appointments</h2>
+<ul id="list"></ul><p id="empty">No appointments yet — book one above.</p></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);let selectedTime=null;
+const fill=(id,items,val,txt)=>{$(id).innerHTML=items.map(i=>`<option value="${val(i)}">${txt(i)}</option>`).join("")};
+async function loadMeta(){const m=await(await fetch("/api/meta")).json();
+ fill("advisor",m.advisors,a=>a.id,a=>`${a.name} — ${a.specialty}`);
+ fill("topic",m.topics,t=>t,t=>t);fill("channel",m.channels,c=>c,c=>c);fill("reminder",m.reminderOptions,r=>r,r=>r);
+ const d=new Date();do{d.setDate(d.getDate()+1)}while(d.getDay()===0||d.getDay()===6);
+ $("date").value=d.toISOString().slice(0,10);loadSlots();loadList();}
+async function loadSlots(){selectedTime=null;const q=new URLSearchParams({advisorId:$("advisor").value,date:$("date").value});
+ const r=await(await fetch("/api/slots?"+q)).json();const box=$("slots");box.innerHTML="";
+ if(!r.ok){$("slot-note").textContent=Object.values(r.errors).join(" ");return}
+ if(!r.open){$("slot-note").textContent=r.reason;return}
+ $("slot-note").textContent="Choose a start time (taken times are disabled):";
+ r.slots.forEach(s=>{const b=document.createElement("button");b.className="slot";b.textContent=s.label+(s.available?"":" (taken)");
+  b.disabled=!s.available;b.setAttribute("aria-pressed","false");
+  b.onclick=()=>{selectedTime=s.time;[...box.children].forEach(x=>x.setAttribute("aria-pressed","false"));b.setAttribute("aria-pressed","true")};
+  box.appendChild(b)});}
+async function loadList(){const{appointments}=await(await fetch("/api/appointments")).json();
+ $("empty").style.display=appointments.length?"none":"block";
+ $("list").innerHTML=appointments.map(a=>`<li><span class="badge">${a.id}</span> — ${a.topic} with ${a.advisorName}<br>
+  ${a.date} at ${a.time} (${a.durationMinutes} min) · ${a.channel} · <span class="badge">${a.status}</span>
+  ${a.reminders.length?`<br>Reminders: ${a.reminders.map(r=>r.when+" via "+r.channel).join("; ")}`:""}
+  ${a.status==="Confirmed"?`<br><button class="small" onclick="cancelAppt('${a.id}')">Cancel</button>`:""}</li>`).join("");}
+async function cancelAppt(id){await fetch(`/api/appointments/${id}/cancel`,{method:"POST"});loadSlots();loadList();}
+$("book").onclick=async()=>{const body={advisorId:$("advisor").value,topic:$("topic").value,date:$("date").value,
+ time:selectedTime,channel:$("channel").value,reminder:$("reminder").value,clientName:$("name").value};
+ const res=await fetch("/api/appointments",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const r=await res.json();
+ if(!r.ok){$("errors").innerHTML=`<div class="error"><strong>Please fix:</strong><ul>${Object.values(r.errors).map(e=>`<li>${e}</li>`).join("")}</ul></div>`;$("result").innerHTML="";return}
+ $("errors").innerHTML="";const a=r.booking;
+ $("result").innerHTML=`<div class="ok"><strong>Booked ${a.id}:</strong> ${a.topic} with ${a.advisorName} on ${a.date} at ${a.time} via ${a.channel}.
+ ${a.reminders.length?"Reminders: "+a.reminders.map(x=>x.when).join("; ")+".":"No reminders."}</div>`;
+ loadSlots();loadList();};
+["advisor","date"].forEach(id=>$(id).addEventListener("change",loadSlots));
+loadMeta();
+</script></body></html>
